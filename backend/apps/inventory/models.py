@@ -108,6 +108,13 @@ class StockMovement(UUIDModel):
         default=Decimal("0.0000"),
         help_text="Unit cost of item at the time of movement.",
     )
+    unit_sale_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        help_text="Unit sales price captured for a sale movement; null when unknown or not applicable.",
+    )
     source_doc_type = models.CharField(
         max_length=64,
         null=True,

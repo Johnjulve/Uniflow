@@ -87,9 +87,10 @@ class ReportsService:
         month_issues = StockMovement.objects.filter(
             movement_type=MovementType.ISSUE,
             effective_at__gte=month_start,
+            unit_sale_price__isnull=False,
         )
         month_agg = month_issues.aggregate(
-            rev=Sum(Abs(F("quantity")) * F("product__selling_price")),
+            rev=Sum(Abs(F("quantity")) * F("unit_sale_price")),
             cogs=Sum(Abs(F("quantity")) * F("unit_cost")),
         )
         raw_mtd_rev = month_agg["rev"] or Decimal("0.0000")
@@ -100,9 +101,10 @@ class ReportsService:
         week_issues = StockMovement.objects.filter(
             movement_type=MovementType.ISSUE,
             effective_at__gte=week_start,
+            unit_sale_price__isnull=False,
         )
         week_agg = week_issues.aggregate(
-            rev=Sum(Abs(F("quantity")) * F("product__selling_price")),
+            rev=Sum(Abs(F("quantity")) * F("unit_sale_price")),
         )
         raw_wtd_rev = week_agg["rev"] or Decimal("0.0000")
         weekly_realized_revenue = str(raw_wtd_rev.quantize(Decimal("0.01")))

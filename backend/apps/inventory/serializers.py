@@ -120,6 +120,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "movement_type_display",
             "quantity",
             "unit_cost",
+            "unit_sale_price",
             "reason",
             "actor",
             "actor_name",

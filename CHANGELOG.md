@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added accessible `(i)` calculation guides explaining mathematical formulas for all dashboard and report KPIs.
   - Explicit `-₱... MTD net loss` badge in rose styling when COGS exceeds realized sales.
 - **Categorized Stock Adjustments & Realized Revenue Tracking**:
-  - Structured adjustment reasons (`SOLD`, `DAMAGED`, `EXPIRED`, `INTERNAL_USE`, `AUDIT_CORRECTION`, `FOUND`, `RETURN`, `OTHER`) with required custom justifications for custom cases.
-  - Automatic calculation of realized sales revenue, cost-of-goods-sold, and realized gross profit from `SOLD` manual decrements alongside sales channels.
+  - Structured adjustment reasons (`SOLD`, `AUDIT`, `DAMAGED`, `INTERNAL_USE`, `EXPIRED`, `OPENING`, `OTHER`) with required custom justifications for `OTHER`.
+  - Automatic calculation of realized sales revenue, cost-of-goods-sold, and realized gross profit from `SOLD` manual decrements alongside sales channels. Sale price is captured on the movement so later catalog price edits do not change historical results; older movements without a saved sale price are excluded from realized revenue.
 - **UI/UX Polish & Stepper Inputs**:
   - Reusable horizontal `[ - ] [ Input ] [ + ]` quantity and price steppers across Product creation/editing modals and Stock Adjustment dialogs.
   - Localized currency formatting using centralized `formatCurrency` in Philippine Peso (`₱` / PHP).

@@ -156,6 +156,7 @@ def test_dashboard_summary_metrics(auth_client, sample_inventory_setup):
 def test_dashboard_summary_with_realized_revenue_and_categorized_adjustment(auth_client, sample_inventory_setup):
     client, user = auth_client
     p1 = sample_inventory_setup["p1"]
+    p2 = sample_inventory_setup["p2"]
     location = sample_inventory_setup["location"]
 
     # Sell 5 units of p1 via categorized adjustment (20 -> 15 units)
@@ -170,6 +171,7 @@ def test_dashboard_summary_with_realized_revenue_and_categorized_adjustment(auth
     assert adj_sold.movement_type == MovementType.ISSUE
     assert adj_sold.quantity == Decimal("-5.00")
     assert adj_sold.reason == "[SOLD] Direct counter sales"
+    assert adj_sold.unit_sale_price == Decimal("18.0000")
 
     # Query summary report endpoint
     response = client.get("/api/v1/reports/summary/")
@@ -183,6 +185,29 @@ def test_dashboard_summary_with_realized_revenue_and_categorized_adjustment(auth
     assert Decimal(data["monthly_realized_profit"]) == Decimal("27.50")
     # Potential revenue remaining: (15 * 18.00) + (5 * 8.00) = 270 + 40 = 310.00
     assert Decimal(data["potential_revenue"]) == Decimal("310.00")
+
+    # Catalog price changes affect future sales, not the historical sale snapshot.
+    p1.selling_price = Decimal("30.0000")
+    p1.save(update_fields=["selling_price"])
+    response_after_price_change = client.get("/api/v1/reports/summary/")
+    assert response_after_price_change.status_code == status.HTTP_200_OK
+    after_price_change = response_after_price_change.json()
+    assert Decimal(after_price_change["monthly_realized_revenue"]) == Decimal("90.00")
+    assert Decimal(after_price_change["weekly_realized_revenue"]) == Decimal("90.00")
+    assert Decimal(after_price_change["monthly_realized_profit"]) == Decimal("27.50")
+
+    # Legacy ISSUE movements without a captured sale price are not counted as sales.
+    StockMovementService.record_movement(
+        product=p2,
+        location=location,
+        movement_type=MovementType.ISSUE,
+        quantity=Decimal("-1.00"),
+        actor=user,
+        reason="Legacy issue with unknown sale price",
+    )
+    response_after_unknown_issue = client.get("/api/v1/reports/summary/")
+    assert response_after_unknown_issue.status_code == status.HTTP_200_OK
+    assert Decimal(response_after_unknown_issue.json()["monthly_realized_revenue"]) == Decimal("90.00")
 
     # Verify API adjustment validation:
     # 1. Other requires non-empty reason
@@ -232,7 +257,6 @@ def test_dashboard_summary_with_realized_revenue_and_categorized_adjustment(auth
     assert len(res_long.data["movement"]["reason"]) <= 255
 
     # 4. Past movements (prior to month_start) must be excluded from MTD realized revenue
-    p2 = sample_inventory_setup["p2"]
     from django.utils import timezone
     past_date = timezone.localtime(timezone.now()).replace(day=1) - timezone.timedelta(days=10)
     StockMovementService.record_movement(

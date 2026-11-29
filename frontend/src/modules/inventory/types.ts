@@ -38,6 +38,7 @@ export interface StockMovement {
   movement_type_display: string
   quantity: string
   unit_cost: string
+  unit_sale_price: string | null
   reason: string
   actor: string
   actor_name: string

@@ -44,6 +44,7 @@ class StockMovementService:
         quantity: Decimal,
         actor,
         unit_cost: Decimal | None = None,
+        unit_sale_price: Decimal | None = None,
         reason: str = "",
         source_doc_type: str | None = None,
         source_doc_id: uuid.UUID | None = None,
@@ -65,6 +66,12 @@ class StockMovementService:
         cost_val = Decimal(str(unit_cost))
         if cost_val < Decimal("0.00"):
             raise InvalidMovementError("Unit cost cannot be negative.")
+
+        sale_price_val = (
+            Decimal(str(unit_sale_price)) if unit_sale_price is not None else None
+        )
+        if sale_price_val is not None and sale_price_val < Decimal("0.00"):
+            raise InvalidMovementError("Unit sale price cannot be negative.")
 
         ref = movement_reference or generate_movement_reference()
         eff_time = effective_at or timezone.now()
@@ -95,6 +102,7 @@ class StockMovementService:
                 movement_type=movement_type,
                 quantity=delta,
                 unit_cost=cost_val,
+                unit_sale_price=sale_price_val,
                 source_doc_type=source_doc_type,
                 source_doc_id=source_doc_id,
                 reason=reason or f"Stock operation: {movement_type}",
@@ -171,6 +179,9 @@ class StockMovementService:
                 quantity=delta,
                 actor=actor,
                 reason=formatted_reason,
+                unit_sale_price=(
+                    product.selling_price if m_type == MovementType.ISSUE else None
+                ),
             )
 
     @classmethod

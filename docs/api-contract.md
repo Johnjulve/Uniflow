@@ -283,27 +283,20 @@ Search and filter the immutable stock movement ledger.
 - **Response `200 OK`**: Paginated list of `StockMovement` records.
 
 #### `POST /api/v1/inventory/adjustments/`
-Record a cycle count adjustment.
-- **Headers**: `Idempotency-Key: <uuid>`
+Record an adjustment from the physically counted quantity. The quantity change is calculated against the current balance.
 - **Request Body**:
   ```json
   {
-    "product_id": "p1-uuid",
-    "location_id": "loc1-uuid",
+    "product": "p1-uuid",
+    "location": "loc1-uuid",
     "counted_quantity": "48.00",
-    "reason": "Physical cycle count discrepancy (-2 units lost/damaged)"
+    "reason_category": "AUDIT",
+    "reason": "Physical count discrepancy"
   }
   ```
-- **Response `201 Created`**:
-  ```json
-  {
-    "movement_reference": "MOV-2026-000456",
-    "movement_type": "NEGATIVE_ADJUSTMENT",
-    "quantity_delta": "-2.00",
-    "new_balance": "48.00",
-    "effective_at": "2026-10-15T19:00:00Z"
-  }
-  ```
+- **`reason_category`**: Optional; defaults to `AUDIT`. Allowed values: `SOLD`, `AUDIT`, `DAMAGED`, `INTERNAL_USE`, `EXPIRED`, `OPENING`, `OTHER`. `OTHER` requires a non-empty `reason`. `SOLD` records a negative adjustment as an `ISSUE` and cannot increase stock.
+- **Response `201 Created`**: Contains `movement` and `balance` objects. The movement includes its signed `quantity`, `unit_cost`, and nullable `unit_sale_price`. `unit_sale_price` is captured from the product's current selling price for `SOLD` adjustments; it is `null` when the sale price is unknown or not applicable. The balance object contains the updated projected stock balance.
+- **Validation**: Returns `400 Bad Request` for an invalid category, a missing `OTHER` justification, a positive `SOLD` adjustment, a negative counted quantity, or a count equal to the current balance.
 
 #### `POST /api/v1/inventory/issues/`
 Record an issue/consumption of inventory.

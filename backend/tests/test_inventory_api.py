@@ -165,11 +165,45 @@ def test_stock_adjustment_by_staff_and_viewer_rejection(api_client, staff_user, 
     assert res_staff.status_code == status.HTTP_201_CREATED
     assert res_staff.data["movement"]["movement_type"] == "POSITIVE_ADJUSTMENT"
     assert res_staff.data["movement"]["quantity"] == "42.00"
+    assert res_staff.data["movement"]["unit_sale_price"] is None
     assert res_staff.data["balance"]["current_quantity"] == "42.00"
 
     # Redundant second adjustment with identical count is rejected
     res_redundant = api_client.post(url, payload, format="json")
     assert res_redundant.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.django_db
+def test_sold_stock_adjustment_api_returns_sale_price_snapshot(
+    api_client, staff_user, location, product
+):
+    StockMovementService.record_movement(
+        product=product,
+        location=location,
+        movement_type=MovementType.OPENING_BALANCE,
+        quantity=Decimal("10.00"),
+        actor=staff_user,
+        reason="Initial stock",
+    )
+    api_client.credentials(
+        HTTP_AUTHORIZATION=f"Token {Token.objects.create(user=staff_user).key}"
+    )
+
+    response = api_client.post(
+        reverse("inventory:adjustment"),
+        {
+            "product": str(product.id),
+            "location": str(location.id),
+            "counted_quantity": "8.00",
+            "reason_category": "SOLD",
+            "reason": "Counter sale",
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert response.data["movement"]["movement_type"] == "ISSUE"
+    assert response.data["movement"]["unit_sale_price"] == "26.5000"
 
 
 @pytest.mark.django_db
