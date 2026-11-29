@@ -19,6 +19,8 @@ export interface StockBalance {
   location_name: string
   current_quantity: string
   reorder_threshold: string
+  purchase_cost?: string
+  selling_price?: string
   is_low_stock: boolean
   updated_at: string
 }
@@ -36,6 +38,7 @@ export interface StockMovement {
   movement_type_display: string
   quantity: string
   unit_cost: string
+  unit_sale_price: string | null
   reason: string
   actor: string
   actor_name: string
@@ -43,9 +46,34 @@ export interface StockMovement {
   created_at: string
 }
 
+export type AdjustmentCategory =
+  | 'SOLD'
+  | 'AUDIT'
+  | 'DAMAGED'
+  | 'INTERNAL_USE'
+  | 'EXPIRED'
+  | 'OPENING'
+  | 'OTHER'
+
 export interface StockAdjustmentPayload {
   product: string
   location: string
   counted_quantity: string
-  reason: string
+  reason?: string
+  reason_category?: AdjustmentCategory
+}
+
+export interface StockTransferPayload {
+  product: string
+  source_location: string
+  destination_location: string
+  quantity: string
+  reason?: string
+}
+
+export interface StockTransferResponse {
+  movement_out: StockMovement
+  movement_in: StockMovement
+  source_balance: StockBalance
+  destination_balance: StockBalance
 }

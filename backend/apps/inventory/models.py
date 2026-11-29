@@ -61,6 +61,16 @@ class MovementType(models.TextChoices):
     REVERSAL = "REVERSAL", "Reversal"
 
 
+class AdjustmentReasonCategory(models.TextChoices):
+    SOLD = "SOLD", "Sold / Customer Sale"
+    AUDIT = "AUDIT", "Cycle Count Audit Discrepancy"
+    DAMAGED = "DAMAGED", "Damaged / Broken Units"
+    INTERNAL_USE = "INTERNAL_USE", "Internal Operational Use"
+    EXPIRED = "EXPIRED", "Expired / Shelf Life Spoilage"
+    OPENING = "OPENING", "Initial Opening Inventory Balance"
+    OTHER = "OTHER", "Other"
+
+
 class StockMovement(UUIDModel):
     """
     Immutable ledger of every inventory change.
@@ -97,6 +107,13 @@ class StockMovement(UUIDModel):
         decimal_places=4,
         default=Decimal("0.0000"),
         help_text="Unit cost of item at the time of movement.",
+    )
+    unit_sale_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        help_text="Unit sales price captured for a sale movement; null when unknown or not applicable.",
     )
     source_doc_type = models.CharField(
         max_length=64,

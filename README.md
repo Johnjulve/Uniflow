@@ -2,13 +2,15 @@
 
 **Inventory-First, Offline-Capable Business Management Platform**
 
+Current application version is **v0.2.0**.
+
 Uniflow is a reliable, maintainable, locally hosted business management system designed to run in a business's own environment. Its initial release focuses on core Inventory Management (IMS), built on a modular monolith architecture that provides a foundation for future extensions (CMS and POS) without rewriting the core engine.
 
 ---
 
 ## Documentation
 
-- **[Changelog](CHANGELOG.md)**: Release history, feature milestones, and security updates for `v0.1.0`.
+- **[Changelog](CHANGELOG.md)**: Release history, feature milestones, and security updates for `v0.2.0`.
 - **[Architecture](docs/architecture.md)**: Technical architecture, modular monolith domain boundaries, and data flow.
 - **[Database Design](docs/database-design.md)**: Relational schema, tables, foreign keys, and integrity constraints.
 - **[API Contract](docs/api-contract.md)**: REST endpoints, request/response envelopes, and status codes.
@@ -28,7 +30,17 @@ Uniflow is a reliable, maintainable, locally hosted business management system d
 
 ---
 
-## Initial Release Scope (IMS v0.1.0)
+## Current Release (IMS v0.2.0)
+
+- Expanded reports and analytics with stock valuation, potential retail revenue, realized sales, and profitability summaries.
+- Gross margin and cost markup calculations with calculation guides.
+- Categorized stock adjustments and realized revenue tracking for sold stock.
+- Quantity and price stepper inputs and centralized Philippine Peso formatting.
+- Application version display in navigation and system diagnostics.
+
+See the [changelog](CHANGELOG.md) for the full release history.
+
+## Core Inventory Features
 
 - **Product & Category Management:** SKUs, barcodes, inline category management with deletion safety guards, unit presets, reorder thresholds, and archiving.
 - **Inventory Ledger:** Auditable, immutable `StockMovement` ledger with atomically maintained `StockBalance`.

@@ -7,7 +7,12 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.catalog.models import Product
-from apps.inventory.models import Location, StockBalance, StockMovement
+from apps.inventory.models import (
+    AdjustmentReasonCategory,
+    Location,
+    StockBalance,
+    StockMovement,
+)
 
 
 class LocationSerializer(serializers.ModelSerializer):
@@ -51,6 +56,8 @@ class StockBalanceSerializer(serializers.ModelSerializer):
     category_name = serializers.ReadOnlyField(source="product.category.name", default=None)
     reorder_threshold = serializers.ReadOnlyField(source="product.reorder_threshold")
     unit_of_measure = serializers.ReadOnlyField(source="product.unit_of_measure")
+    purchase_cost = serializers.ReadOnlyField(source="product.purchase_cost")
+    selling_price = serializers.ReadOnlyField(source="product.selling_price")
     location_code = serializers.ReadOnlyField(source="location.code")
     location_name = serializers.ReadOnlyField(source="location.name")
     is_low_stock = serializers.SerializerMethodField()
@@ -65,6 +72,8 @@ class StockBalanceSerializer(serializers.ModelSerializer):
             "product_is_active",
             "category_name",
             "unit_of_measure",
+            "purchase_cost",
+            "selling_price",
             "location",
             "location_code",
             "location_name",
@@ -111,6 +120,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "movement_type_display",
             "quantity",
             "unit_cost",
+            "unit_sale_price",
             "reason",
             "actor",
             "actor_name",
@@ -132,7 +142,27 @@ class StockAdjustmentRequestSerializer(serializers.Serializer):
     counted_quantity = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0.00")
     )
-    reason = serializers.CharField(required=True, max_length=255, trim_whitespace=True)
+    reason_category = serializers.ChoiceField(
+        choices=AdjustmentReasonCategory.choices,
+        default=AdjustmentReasonCategory.AUDIT,
+        required=False,
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=255,
+        trim_whitespace=True,
+    )
+
+    def validate(self, attrs):
+        category = attrs.get("reason_category", AdjustmentReasonCategory.AUDIT)
+        reason = (attrs.get("reason") or "").strip()
+        if category == AdjustmentReasonCategory.OTHER and not reason:
+            raise serializers.ValidationError(
+                {"reason": "Justification reason is required when category is 'Other'."}
+            )
+        return attrs
 
 
 class StockAdjustmentResponseSerializer(serializers.Serializer):
@@ -142,3 +172,41 @@ class StockAdjustmentResponseSerializer(serializers.Serializer):
 
     movement = StockMovementSerializer()
     balance = StockBalanceSerializer()
+
+
+class StockTransferRequestSerializer(serializers.Serializer):
+    """
+    Payload for inter-warehouse stock transfers.
+    """
+
+    product = serializers.PrimaryKeyRelatedField(
+        queryset=Product.objects.filter(archived_at__isnull=True)
+    )
+    source_location = serializers.PrimaryKeyRelatedField(
+        queryset=Location.objects.filter(is_active=True)
+    )
+    destination_location = serializers.PrimaryKeyRelatedField(
+        queryset=Location.objects.filter(is_active=True)
+    )
+    quantity = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.01")
+    )
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=255, trim_whitespace=True)
+
+    def validate(self, attrs):
+        if attrs["source_location"].id == attrs["destination_location"].id:
+            raise serializers.ValidationError(
+                {"destination_location": "Source and destination locations must be different."}
+            )
+        return attrs
+
+
+class StockTransferResponseSerializer(serializers.Serializer):
+    """
+    Response returned after recording an inter-warehouse transfer.
+    """
+
+    movement_out = StockMovementSerializer()
+    movement_in = StockMovementSerializer()
+    source_balance = StockBalanceSerializer()
+    destination_balance = StockBalanceSerializer()

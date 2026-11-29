@@ -1,32 +1,36 @@
-# React + TypeScript + Vite
+# Uniflow IMS Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The React frontend for Uniflow IMS v0.2.0 provides inventory, purchasing, reporting, administration, and offline synchronization interfaces.
 
-Currently, two official plugins are available:
+## Stack
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+React 19, TypeScript, Vite, Tailwind CSS, TanStack Query, and Dexie for IndexedDB persistence.
 
-## React Compiler
+## Local Development
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Complete the backend and environment setup in the [deployment runbook](../docs/deployment.md). Start the Django development server on port 8000.
 
-## Expanding the Oxlint configuration
+Run these commands from the `frontend` directory.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm ci
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Open [the local frontend](http://localhost:5173). Vite proxies `/api` requests to `http://127.0.0.1:8000` by default. Set `VITE_PROXY_TARGET` in the environment before starting Vite to use another backend address.
+
+## Checks and Build
+
+```sh
+npm run lint
+npm run build
+npm run preview
+```
+
+The build runs TypeScript checks and writes production assets to `dist`. The preview command serves the built frontend locally. Follow the deployment runbook to configure API routing for production hosting.
+
+## Version and Documentation
+
+The package version in `package.json` and the root package metadata in `package-lock.json` track the application release. The UI displays `APP_VERSION` from `src/lib/constants.ts`.
+
+See the [project overview](../README.md), [changelog](../CHANGELOG.md), [API contract](../docs/api-contract.md), and [offline synchronization protocol](../docs/offline-sync.md) for shared behavior and release details.
