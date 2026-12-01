@@ -1,6 +1,9 @@
 # Internal Planning (Local workspace roadmap)
 Plan/
 
+# Local developer documentation (existing tracked files remain tracked)
+/docs/
+
 # Environment & Secrets
 .env
 .env.local
