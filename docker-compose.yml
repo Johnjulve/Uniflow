@@ -1,5 +1,6 @@
 services:
   backend:
+    image: uniflow-backend:0.2.0
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -20,6 +21,7 @@ services:
       - CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000
 
   frontend:
+    image: uniflow-frontend:0.2.0
     build:
       context: ./frontend
       dockerfile: Dockerfile
