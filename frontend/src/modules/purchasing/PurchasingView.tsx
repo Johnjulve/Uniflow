@@ -18,11 +18,11 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatCurrency } from '@/lib/utils'
-import { fetchLocations } from '@/modules/inventory/api'
 import {
   cancelPurchaseOrder,
   createPurchaseOrder,
   createReceipt,
+  fetchActivePurchasingLocations,
   fetchPurchaseOrders,
   fetchSuppliers,
   submitPurchaseOrder,
@@ -53,15 +53,16 @@ export function PurchasingView() {
 
   // Create PO Form state
   const [selectedSupplierId, setSelectedSupplierId] = useState('')
+  const [plannedLocationId, setPlannedLocationId] = useState('')
   const [expectedDate, setExpectedDate] = useState('')
   const [orderNotes, setOrderNotes] = useState('')
   const [lineItems, setLineItems] = useState<
     { product_id: string; ordered_quantity: string; unit_cost: string }[]
-  >([{ product_id: '', ordered_quantity: '1.00', unit_cost: '0.00' }])
+  >([{ product_id: '', ordered_quantity: '1', unit_cost: '0' }])
   const [createError, setCreateError] = useState<string | null>(null)
 
   // Receiving Modal state
-  const [receivingLocationId, setReceivingLocationId] = useState('')
+  const [receivingLocationId, setReceivingLocationId] = useState<string | null>(null)
   const [deliveryRef, setDeliveryRef] = useState('')
   const [receivingItems, setReceivingItems] = useState<
     { po_item_id: string; accepted_quantity: string; rejected_quantity: string; notes: string }[]
@@ -87,10 +88,14 @@ export function PurchasingView() {
   const suppliers = suppliersData?.results || []
 
   // Query: Locations
-  const { data: locations = [] } = useQuery({
-    queryKey: ['inventory', 'locations'],
-    queryFn: fetchLocations,
+  const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useQuery({
+    queryKey: ['purchasing', 'active-locations'],
+    queryFn: fetchActivePurchasingLocations,
   })
+  const plannedLocationIsActive = !!selectedOrderForReceiving?.planned_location &&
+    locations.some((loc) => loc.id === selectedOrderForReceiving.planned_location)
+  const effectiveReceivingLocationId = receivingLocationId ??
+    (plannedLocationIsActive ? selectedOrderForReceiving?.planned_location : '') ?? ''
 
   // Query: Active Products for PO item builder
   const { data: products = [] } = useQuery<ProductOption[]>({
@@ -116,9 +121,10 @@ export function PurchasingView() {
       queryClient.invalidateQueries({ queryKey: ['purchase-orders'] })
       setIsCreateModalOpen(false)
       setSelectedSupplierId('')
+      setPlannedLocationId('')
       setExpectedDate('')
       setOrderNotes('')
-      setLineItems([{ product_id: '', ordered_quantity: '1.00', unit_cost: '0.00' }])
+      setLineItems([{ product_id: '', ordered_quantity: '1', unit_cost: '0' }])
     },
     onError: (err: Error) => {
       setCreateError(err.message || 'Failed to create purchase order')
@@ -162,7 +168,7 @@ export function PurchasingView() {
 
   // Line item helpers for Create PO
   const handleAddLineItem = () => {
-    setLineItems([...lineItems, { product_id: '', ordered_quantity: '1.00', unit_cost: '0.00' }])
+    setLineItems([...lineItems, { product_id: '', ordered_quantity: '1', unit_cost: '0' }])
   }
 
   const handleRemoveLineItem = (index: number) => {
@@ -175,7 +181,7 @@ export function PurchasingView() {
     const updated = [...lineItems]
     updated[index].product_id = productId
     if (prod) {
-      updated[index].unit_cost = prod.purchase_cost
+      updated[index].unit_cost = prod.purchase_cost.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
     }
     setLineItems(updated)
   }
@@ -214,6 +220,10 @@ export function PurchasingView() {
         setCreateError('Ordered quantity must be greater than zero.')
         return
       }
+      if (!Number.isInteger(q)) {
+        setCreateError('Ordered quantity must be a whole number.')
+        return
+      }
       const c = parseFloat(it.unit_cost)
       if (isNaN(c) || c < 0) {
         setCreateError('Unit cost cannot be negative.')
@@ -228,6 +238,7 @@ export function PurchasingView() {
 
     const payload: PurchaseOrderCreatePayload = {
       supplier_id: selectedSupplierId,
+      planned_location_id: plannedLocationId || null,
       expected_date: expectedDate || null,
       notes: orderNotes.trim(),
       items: validItems,
@@ -240,9 +251,7 @@ export function PurchasingView() {
     setSelectedOrderForReceiving(po)
     setReceiveError(null)
     setDeliveryRef('')
-    if (locations.length > 0 && !receivingLocationId) {
-      setReceivingLocationId(locations[0].id)
-    }
+    setReceivingLocationId(null)
     const items = po.items.map((it) => {
       const ordered = parseFloat(it.ordered_quantity) || 0
       const received = parseFloat(it.received_quantity) || 0
@@ -263,7 +272,7 @@ export function PurchasingView() {
 
     if (!selectedOrderForReceiving) return
 
-    const targetLoc = receivingLocationId || locations[0]?.id
+    const targetLoc = effectiveReceivingLocationId
     if (!targetLoc) {
       setReceiveError('Please select a target warehouse location.')
       return
@@ -435,6 +444,9 @@ export function PurchasingView() {
                       {po.expected_date && (
                         <div className="text-xs text-slate-400">Exp: {po.expected_date}</div>
                       )}
+                      {po.planned_location_name && (
+                        <div className="text-xs text-slate-500">Planned: {po.planned_location_name}</div>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       {getStatusBadge(po.status, po.status_display)}
@@ -527,12 +539,16 @@ export function PurchasingView() {
       {/* New Purchase Order Modal */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-          <Card className="w-full max-w-3xl shadow-xl max-h-[90vh] flex flex-col">
+          <Card className="w-full max-w-4xl shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
             <CardHeader className="flex flex-row items-center justify-between pb-3 border-b border-slate-100 shrink-0">
-              <CardTitle className="text-lg font-bold text-slate-900">Create Purchase Order</CardTitle>
+              <div className="flex items-center gap-2">
+                <CardTitle className="text-lg font-bold text-slate-900">Create Purchase Order</CardTitle>
+                <Badge variant="outline" className="bg-slate-50 text-slate-600">Draft</Badge>
+              </div>
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="Close create purchase order"
                 className="h-8 w-8 p-0 text-slate-400 hover:text-slate-600"
                 onClick={() => setIsCreateModalOpen(false)}
               >
@@ -540,18 +556,20 @@ export function PurchasingView() {
               </Button>
             </CardHeader>
             <form onSubmit={handleCreateOrder} className="flex flex-col flex-1 overflow-hidden">
-              <div className="overflow-y-auto p-6 space-y-4 flex-1">
+              <div className="overflow-y-auto flex-1">
                 {createError && (
-                  <div className="rounded-md bg-rose-50 p-3 text-xs font-medium text-rose-700">
+                  <div role="alert" className="m-4 rounded-md bg-rose-50 p-3 text-xs font-medium text-rose-700">
                     {createError}
                   </div>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid md:grid-cols-[minmax(0,3fr)_minmax(15rem,2fr)] min-h-full">
+                <div className="p-5 space-y-5 min-w-0">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label htmlFor="po-supplier" className="block text-xs font-semibold text-slate-700 mb-1">
                       Supplier / Vendor *
                     </label>
                     <select
+                      id="po-supplier"
                       value={selectedSupplierId}
                       onChange={(e) => setSelectedSupplierId(e.target.value)}
                       className="w-full h-9 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
@@ -565,45 +583,13 @@ export function PurchasingView() {
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Expected Delivery Date
-                    </label>
-                    <Input
-                      type="date"
-                      value={expectedDate}
-                      onChange={(e) => setExpectedDate(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Internal Order Notes
-                  </label>
-                  <Input
-                    placeholder="e.g. Workshop inventory replenishment, priority shipment"
-                    value={orderNotes}
-                    onChange={(e) => setOrderNotes(e.target.value)}
-                  />
-                </div>
-
                 {/* Dynamic Line Items Section */}
                 <div className="space-y-3 pt-2">
                   <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
                       Line Items
                     </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleAddLineItem}
-                      className="h-7 text-xs gap-1"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add Item
-                    </Button>
+                    <span className="text-xs text-slate-500">{lineItems.length} {lineItems.length === 1 ? 'item' : 'items'}</span>
                   </div>
 
                   {lineItems.map((item, index) => {
@@ -613,10 +599,12 @@ export function PurchasingView() {
                     return (
                       <div
                         key={index}
-                        className="flex flex-col sm:flex-row items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                        className="flex flex-col lg:flex-row lg:items-end gap-2 pb-3 border-b border-slate-100 text-xs"
                       >
-                        <div className="flex-1 w-full sm:w-auto">
+                        <div className="flex-1 min-w-0 w-full lg:w-auto">
+                          <label htmlFor={`po-product-${index}`} className="block mb-1 font-medium text-slate-700">Product</label>
                           <select
+                            id={`po-product-${index}`}
                             value={item.product_id}
                             onChange={(e) => handleProductSelect(index, e.target.value)}
                             className="w-full h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-800"
@@ -630,7 +618,9 @@ export function PurchasingView() {
                             ))}
                           </select>
                         </div>
-                        <div className="flex items-center rounded-md border border-slate-300 bg-white">
+                        <div>
+                          <label htmlFor={`po-quantity-${index}`} className="block mb-1 font-medium text-slate-700">Quantity</label>
+                          <div className="flex items-center rounded-md border border-slate-300 bg-white">
                           <button
                             type="button"
                             aria-label="Decrease quantity"
@@ -640,16 +630,23 @@ export function PurchasingView() {
                               handleItemChange(index, 'ordered_quantity', String(next))
                             }}
                             className="flex h-8 w-7 items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
-                            disabled={(parseFloat(item.ordered_quantity) || 1) <= 1}
+                            disabled={!Number.isInteger(Number(item.ordered_quantity)) || (Number(item.ordered_quantity) || 1) <= 1}
                           >
                             <Minus className="h-3 w-3" />
                           </button>
                           <input
+                            id={`po-quantity-${index}`}
                             type="number"
                             step="1"
                             min="1"
                             value={item.ordered_quantity}
                             onChange={(e) => handleItemChange(index, 'ordered_quantity', e.target.value)}
+                            onBlur={() => {
+                              const value = Number(item.ordered_quantity)
+                              if (item.ordered_quantity && Number.isInteger(value)) {
+                                handleItemChange(index, 'ordered_quantity', String(value))
+                              }
+                            }}
                             className="h-8 w-14 border-x border-slate-200 text-center text-xs text-slate-800 focus:outline-hidden [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                             required
                           />
@@ -661,29 +658,38 @@ export function PurchasingView() {
                               handleItemChange(index, 'ordered_quantity', String(curr + 1))
                             }}
                             className="flex h-8 w-7 items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                            disabled={!!item.ordered_quantity && !Number.isInteger(Number(item.ordered_quantity))}
                           >
                             <Plus className="h-3 w-3" />
                           </button>
+                          </div>
                         </div>
-                        <div className="w-32">
+                        <div className="w-full lg:w-28 shrink-0">
+                          <label htmlFor={`po-cost-${index}`} className="block mb-1 font-medium text-slate-700">Unit price</label>
+                          <div className="relative">
+                          <span aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">₱</span>
                           <Input
+                            id={`po-cost-${index}`}
                             type="number"
                             step="0.0001"
                             min="0"
                             placeholder="Unit Cost"
                             value={item.unit_cost}
                             onChange={(e) => handleItemChange(index, 'unit_cost', e.target.value)}
-                            className="h-8 text-xs text-right"
+                            className="h-8 pl-7 text-xs text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                             required
                           />
+                          </div>
                         </div>
-                        <div className="w-24 text-right font-semibold text-slate-800">
-                          {formatCurrency(lineTotal)}
+                        <div className="w-full lg:w-24 shrink-0 text-right font-semibold text-slate-800">
+                          <span className="block mb-1 text-left text-slate-600 font-medium">Line total</span>
+                          <span className="flex h-8 items-center justify-end">{formatCurrency(lineTotal)}</span>
                         </div>
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
+                          aria-label={`Remove line item ${index + 1}`}
                           className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 shrink-0"
                           onClick={() => handleRemoveLineItem(index)}
                           disabled={lineItems.length <= 1}
@@ -694,13 +700,39 @@ export function PurchasingView() {
                     )
                   })}
 
-                  <div className="flex justify-end pt-2 font-bold text-sm text-slate-900">
-                    <span>Estimated Total: {formatCurrency(calculateCreateTotal())}</span>
+                  <Button type="button" variant="outline" onClick={handleAddLineItem} className="w-full border-dashed text-blue-600 text-xs gap-1">
+                    <Plus className="h-3.5 w-3.5" /> Add item
+                  </Button>
+                </div>
+                </div>
+                <div className="p-5 space-y-4 bg-slate-50 border-t md:border-t-0 md:border-l border-slate-200 flex flex-col">
+                  <div>
+                    <label htmlFor="po-expected-date" className="block text-xs font-semibold text-slate-700 mb-1">Expected delivery date</label>
+                    <Input id="po-expected-date" type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} />
                   </div>
+                  <div>
+                    <label htmlFor="po-planned-location" className="block text-xs font-semibold text-slate-700 mb-1">Planned delivery warehouse</label>
+                    <select id="po-planned-location" value={plannedLocationId} onChange={(e) => setPlannedLocationId(e.target.value)} disabled={loadingLocations || locationsError} className="w-full h-9 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
+                      <option value="">No planned warehouse</option>
+                      {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.code} - {loc.name}</option>)}
+                    </select>
+                    <p className="mt-1 text-xs text-slate-500">{loadingLocations ? 'Loading warehouses...' : locationsError ? 'Could not load warehouses. You can create the order without a planned warehouse.' : 'Optional. The receiving warehouse can be changed for each delivery.'}</p>
+                  </div>
+                  <div>
+                    <label htmlFor="po-notes" className="block text-xs font-semibold text-slate-700 mb-1">Internal order notes</label>
+                    <textarea id="po-notes" placeholder="e.g. Workshop inventory replenishment, priority shipment" value={orderNotes} onChange={(e) => setOrderNotes(e.target.value)} rows={3} className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
+                  </div>
+                  <div className="mt-auto rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600 space-y-2">
+                    <div className="flex justify-between gap-3"><span>Line items</span><span>{lineItems.length}</span></div>
+                    <div className="flex justify-between gap-3"><span>Total units</span><span>{lineItems.reduce((sum, item) => sum + (Number(item.ordered_quantity) || 0), 0)}</span></div>
+                    <div className="flex justify-between items-center gap-3 border-t border-slate-200 pt-2 font-semibold text-slate-900"><span>Estimated total</span><span className="text-base">{formatCurrency(calculateCreateTotal())}</span></div>
+                  </div>
+                </div>
                 </div>
               </div>
 
-              <CardFooter className="flex justify-end gap-2 border-t border-slate-100 p-4 shrink-0 bg-slate-50">
+              <CardFooter className="flex flex-wrap justify-end gap-2 border-t border-slate-100 p-4 shrink-0 bg-white">
+                <p className="mr-auto text-xs text-slate-500">Choose a supplier and add at least one item to continue.</p>
                 <Button
                   type="button"
                   variant="outline"
@@ -749,21 +781,27 @@ export function PurchasingView() {
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label htmlFor="receipt-location" className="block text-xs font-semibold text-slate-700 mb-1">
                       Shelving Warehouse Location *
                     </label>
                     <select
-                      value={receivingLocationId || locations[0]?.id || ''}
+                      id="receipt-location"
+                      value={effectiveReceivingLocationId}
                       onChange={(e) => setReceivingLocationId(e.target.value)}
                       className="w-full h-9 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                       required
                     >
+                      <option value="">Select an active warehouse...</option>
                       {locations.map((loc) => (
                         <option key={loc.id} value={loc.id}>
                           {loc.code} - {loc.name}
                         </option>
                       ))}
                     </select>
+                    {loadingLocations ? <p className="mt-1 text-xs text-slate-500">Loading warehouses...</p> :
+                      locationsError ? <p className="mt-1 text-xs text-rose-600">Could not load warehouses. Try again later.</p> :
+                      selectedOrderForReceiving.planned_location && !plannedLocationIsActive ?
+                        <p className="mt-1 text-xs text-amber-700">The planned warehouse is unavailable. Select an active warehouse.</p> : null}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">

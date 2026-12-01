@@ -5,6 +5,16 @@ All notable changes to the Uniflow IMS platform will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Dashboard daily trends for realized revenue and stock movement entries, with 30- and 90-day periods.
+- Optional planned purchase-order warehouse, used as an editable default when receiving deliveries.
+
+### Changed
+- Removed hover border and shadow highlights from the dashboard financial overview cards.
+- Clarified purchase order line item labels, restricted new order quantities to whole numbers, and removed unnecessary trailing zeros from selected product prices.
+
 ## [0.2.0] - 2026-11-01
 
 ### Added

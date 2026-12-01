@@ -1,5 +1,23 @@
 import type { DashboardSummary } from './types'
 
+export type TrendMetric = 'revenue' | 'movements'
+export interface DashboardTrend {
+  metric: TrendMetric
+  days: number
+  has_data: boolean
+  points: { date: string; value: string }[]
+}
+
+export async function fetchDashboardTrend(metric: TrendMetric, days: number): Promise<DashboardTrend> {
+  const query = new URLSearchParams({ metric, days: String(days) })
+  const res = await fetch(`/api/v1/reports/trend/?${query}`, { headers: getAuthHeaders() })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to load dashboard trend')
+  }
+  return res.json()
+}
+
 function getAuthHeaders(): HeadersInit {
   const token = localStorage.getItem('uniflow_auth_token')
   return {

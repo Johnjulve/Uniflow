@@ -49,6 +49,9 @@ export interface PurchaseOrder {
   order_reference: string
   supplier: string
   supplier_name: string
+  planned_location: string | null
+  planned_location_code: string | null
+  planned_location_name: string | null
   status: PurchaseOrderStatus
   status_display: string
   order_date: string
@@ -67,6 +70,7 @@ export interface PurchaseOrder {
 
 export interface PurchaseOrderCreatePayload {
   supplier_id: string
+  planned_location_id?: string | null
   expected_date?: string | null
   notes?: string
   items: PurchaseOrderCreateItem[]

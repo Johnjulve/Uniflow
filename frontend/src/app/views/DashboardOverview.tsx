@@ -27,6 +27,7 @@ import { fetchProducts } from '@/modules/catalog/api'
 import { fetchStockBalances } from '@/modules/inventory/api'
 import { fetchPurchaseOrders } from '@/modules/purchasing/api'
 import { fetchDashboardSummary } from '@/modules/reports/api'
+import { DashboardTrend } from './DashboardTrend'
 
 export function DashboardOverview() {
   const navigate = useNavigate()
@@ -121,7 +122,7 @@ export function DashboardOverview() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {/* Total Cost of In-Stock */}
         <Card
-          className="cursor-pointer border-slate-200 hover:border-blue-400 hover:shadow-xs transition-all relative has-[[aria-expanded=true]]:z-40"
+          className="cursor-pointer border-slate-200 relative has-[[aria-expanded=true]]:z-40"
           onClick={() => navigate('/inventory')}
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -155,7 +156,7 @@ export function DashboardOverview() {
 
         {/* Potential Retail Revenue */}
         <Card
-          className="cursor-pointer border-slate-200 hover:border-emerald-400 hover:shadow-xs transition-all relative has-[[aria-expanded=true]]:z-40"
+          className="cursor-pointer border-slate-200 relative has-[[aria-expanded=true]]:z-40"
           onClick={() => navigate('/catalog')}
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -189,7 +190,7 @@ export function DashboardOverview() {
 
         {/* Monthly Realized Revenue */}
         <Card
-          className="cursor-pointer border-slate-200 hover:border-emerald-500 hover:shadow-xs transition-all relative has-[[aria-expanded=true]]:z-40"
+          className="cursor-pointer border-slate-200 relative has-[[aria-expanded=true]]:z-40"
           onClick={() => navigate('/inventory')}
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -246,7 +247,7 @@ export function DashboardOverview() {
 
         {/* Projected Gross Margin */}
         <Card
-          className="cursor-pointer border-slate-200 hover:border-indigo-400 hover:shadow-xs transition-all relative has-[[aria-expanded=true]]:z-40"
+          className="cursor-pointer border-slate-200 relative has-[[aria-expanded=true]]:z-40"
           onClick={() => navigate('/reports')}
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -302,7 +303,7 @@ export function DashboardOverview() {
 
         {/* Incoming Procurement Pipeline */}
         <Card
-          className="cursor-pointer border-slate-200 hover:border-amber-400 hover:shadow-xs transition-all relative has-[[aria-expanded=true]]:z-40"
+          className="cursor-pointer border-slate-200 relative has-[[aria-expanded=true]]:z-40"
           onClick={() => navigate('/purchasing')}
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -333,6 +334,8 @@ export function DashboardOverview() {
           </CardContent>
         </Card>
       </div>
+
+      <DashboardTrend />
 
       {/* Visual Analytics & Graphs Row */}
       <div className="grid gap-6 lg:grid-cols-2">

@@ -64,6 +64,14 @@ class PurchaseOrder(UUIDModel, TimeStampedModel):
         on_delete=models.PROTECT,
         related_name="purchase_orders",
     )
+    planned_location = models.ForeignKey(
+        "inventory.Location",
+        on_delete=models.PROTECT,
+        related_name="planned_purchase_orders",
+        null=True,
+        blank=True,
+        help_text="Planned destination; actual receipt locations may differ.",
+    )
     status = models.CharField(
         max_length=32,
         choices=PurchaseOrderStatus.choices,

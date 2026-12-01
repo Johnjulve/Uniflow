@@ -99,6 +99,8 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
     Full detail serializer for purchase orders including line items and vendor metadata.
     """
     supplier_name = serializers.ReadOnlyField(source="supplier.name")
+    planned_location_code = serializers.CharField(source="planned_location.code", read_only=True, allow_null=True)
+    planned_location_name = serializers.CharField(source="planned_location.name", read_only=True, allow_null=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     created_by_name = serializers.ReadOnlyField(source="created_by.get_full_name")
     total_cost = serializers.DecimalField(max_digits=14, decimal_places=4, read_only=True)
@@ -114,6 +116,9 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             "order_reference",
             "supplier",
             "supplier_name",
+            "planned_location",
+            "planned_location_code",
+            "planned_location_name",
             "status",
             "status_display",
             "order_date",
@@ -132,6 +137,7 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "order_reference",
+            "planned_location",
             "status",
             "created_by",
             "total_cost",
@@ -148,6 +154,7 @@ class PurchaseOrderCreateSerializer(serializers.Serializer):
     Serializer for creating a new purchase order with nested line items.
     """
     supplier_id = serializers.UUIDField()
+    planned_location_id = serializers.UUIDField(required=False, allow_null=True)
     expected_date = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
     items = PurchaseOrderCreateItemSerializer(many=True)
@@ -157,6 +164,14 @@ class PurchaseOrderCreateSerializer(serializers.Serializer):
             return Supplier.objects.get(id=value, is_active=True)
         except Supplier.DoesNotExist as err:
             raise serializers.ValidationError("Active supplier with this ID does not exist.") from err
+
+    def validate_planned_location_id(self, value):
+        if value is None:
+            return None
+        try:
+            return Location.objects.get(id=value, is_active=True)
+        except Location.DoesNotExist as err:
+            raise serializers.ValidationError("Active location with this ID does not exist.") from err
 
     def validate_items(self, value):
         if not value:
@@ -177,6 +192,7 @@ class PurchaseOrderCreateSerializer(serializers.Serializer):
             po = PurchaseOrder.objects.create(
                 order_reference=generate_po_reference(),
                 supplier=supplier,
+                planned_location=validated_data.get("planned_location_id"),
                 expected_date=expected_date,
                 notes=notes,
                 created_by=user,

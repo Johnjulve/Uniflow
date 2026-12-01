@@ -31,6 +31,26 @@ class DashboardSummaryView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
+class DashboardTrendView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        summary="Retrieve daily dashboard trends",
+        description="Daily realized revenue excludes issues without a captured sale price. Movement counts include both entries of transfers.",
+        parameters=[
+            OpenApiParameter(name="metric", type=str, enum=["revenue", "movements"], required=True),
+            OpenApiParameter(name="days", type=int, enum=[30, 90], required=True),
+        ],
+        responses={200: dict, 400: dict},
+    )
+    def get(self, request):
+        metric = request.query_params.get("metric")
+        days = request.query_params.get("days")
+        if metric not in ("revenue", "movements") or days not in ("30", "90"):
+            return Response({"detail": "Choose metric revenue or movements and days 30 or 90."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ReportsService.get_dashboard_trend(metric, int(days)))
+
+
 class ReportExportView(APIView):
     """
     Stream generated CSV reports for offline analysis and auditing.

@@ -52,7 +52,7 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
     Purchase order lifecycle endpoints (creation, submission, cancellation).
     """
     queryset = (
-        PurchaseOrder.objects.select_related("supplier", "created_by")
+        PurchaseOrder.objects.select_related("supplier", "created_by", "planned_location")
         .prefetch_related("items__product")
         .all()
     )

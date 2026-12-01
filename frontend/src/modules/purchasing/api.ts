@@ -1,3 +1,4 @@
+import type { Location } from '@/modules/inventory/types'
 import type {
   PurchaseOrder,
   PurchaseOrderCreatePayload,
@@ -12,6 +13,22 @@ function getAuthHeaders(): HeadersInit {
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Token ${token}` } : {}),
+  }
+}
+
+export async function fetchActivePurchasingLocations(): Promise<Location[]> {
+  const locations: Location[] = []
+  let page = 1
+  while (true) {
+    const res = await fetch(`/api/v1/inventory/locations/?is_active=true&page=${page}`, {
+      headers: getAuthHeaders(),
+    })
+    if (!res.ok) throw new Error('Failed to load warehouse locations')
+    const data = await res.json()
+    if (Array.isArray(data)) return data
+    locations.push(...data.results)
+    if (!data.next) return locations
+    page += 1
   }
 }
 

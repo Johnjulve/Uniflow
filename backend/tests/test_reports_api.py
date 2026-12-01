@@ -2,6 +2,7 @@
 Integration tests for reports summary analytics and CSV export endpoints.
 """
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -10,11 +11,56 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.catalog.models import Category, Product
-from apps.inventory.models import Location, MovementType
+from apps.inventory.models import Location, MovementType, StockMovement
 from apps.inventory.services import StockMovementService
 from apps.purchasing.models import PurchaseOrder, PurchaseOrderItem, Supplier
 
 User = get_user_model()
+
+
+@pytest.mark.django_db
+def test_dashboard_trend_counts_local_days_and_excludes_unknown_sales(auth_client, monkeypatch):
+    client, user = auth_client
+    monkeypatch.setattr('django.utils.timezone.now', lambda: datetime(2026, 12, 1, 4, tzinfo=UTC))
+    category = Category.objects.create(name='Trend', slug='trend')
+    product = Product.objects.create(sku='TREND', name='Trend product', category=category, unit_of_measure='unit')
+    location = Location.objects.create(code='TREND', name='Trend warehouse')
+    def movement(ref, when, kind, quantity, price=None):
+        return StockMovement.objects.create(
+            movement_reference=ref, product=product, location=location, actor=user,
+            movement_type=kind, quantity=Decimal(quantity), unit_sale_price=price,
+            reason='test', effective_at=when,
+        )
+
+    # 16:00 UTC is midnight in Manila on the following calendar day.
+    movement('TREND-1', datetime(2026, 11, 30, 16, tzinfo=UTC), MovementType.ISSUE, '-2', Decimal('12.50'))
+    movement('TREND-2', datetime(2026, 11, 30, 15, 59, tzinfo=UTC), MovementType.ISSUE, '-1')
+    movement('TREND-3', datetime(2026, 10, 31, 15, 59, tzinfo=UTC), MovementType.ISSUE, '-5', Decimal('10'))
+    movement('TREND-4', datetime(2026, 12, 1, 1, tzinfo=UTC), MovementType.TRANSFER_IN, '3')
+    movement('TREND-5', datetime(2026, 12, 1, 1, tzinfo=UTC), MovementType.TRANSFER_OUT, '-3')
+
+    response = client.get('/api/v1/reports/trend/?metric=revenue&days=30')
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data['points']) == 30 and data['points'][0]['date'] == '2026-11-02'
+    assert data['points'][-1]['date'] == '2026-12-01'
+    assert Decimal(data['points'][-1]['value']) == Decimal('25')
+    assert Decimal(data['points'][-2]['value']) == 0
+    assert data['has_data'] is True
+    movements = client.get('/api/v1/reports/trend/?metric=movements&days=30').json()
+    assert int(movements['points'][-1]['value']) == 3
+    assert int(movements['points'][-2]['value']) == 1
+    assert client.get('/api/v1/reports/trend/?metric=revenue&days=12').status_code == 400
+    assert APIClient().get('/api/v1/reports/trend/?metric=revenue&days=30').status_code == 401
+
+
+@pytest.mark.django_db
+def test_dashboard_trend_empty(auth_client):
+    client, _ = auth_client
+    data = client.get('/api/v1/reports/trend/?metric=revenue&days=90').json()
+    assert data['has_data'] is False
+    assert len(data['points']) == 90
+    assert all(Decimal(point['value']) == 0 for point in data['points'])
 
 
 @pytest.fixture

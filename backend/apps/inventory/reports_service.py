@@ -4,11 +4,12 @@ Domain service for aggregating inventory analytics, valuation, and streaming CSV
 
 import csv
 import io
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import F, Sum
-from django.db.models.functions import Abs, Coalesce
+from django.db.models import Count, F, Sum
+from django.db.models.functions import Abs, Coalesce, TruncDate
 from django.utils import timezone
 
 from apps.catalog.models import Product
@@ -20,6 +21,30 @@ class ReportsService:
     """
     Business logic for inventory KPIs, stock valuation, and report generation.
     """
+
+    @classmethod
+    def get_dashboard_trend(cls, metric: str, days: int) -> dict[str, Any]:
+        today = timezone.localdate()
+        start = today - timedelta(days=days - 1)
+        tz = timezone.get_current_timezone()
+        start_at = timezone.make_aware(datetime.combine(start, time.min), tz)
+        end_at = timezone.make_aware(datetime.combine(today + timedelta(days=1), time.min), tz)
+        movements = StockMovement.objects.filter(effective_at__gte=start_at, effective_at__lt=end_at)
+        if metric == "revenue":
+            movements = movements.filter(movement_type=MovementType.ISSUE, unit_sale_price__isnull=False)
+            aggregate = Sum(Abs(F("quantity")) * F("unit_sale_price"))
+        else:
+            aggregate = Count("id")
+        rows = movements.annotate(day=TruncDate("effective_at", tzinfo=tz)).values("day").annotate(
+            value=aggregate, entries=Count("id")
+        ).order_by("day")
+        by_day = {row["day"]: row for row in rows}
+        points = []
+        for offset in range(days):
+            day = start + timedelta(days=offset)
+            row = by_day.get(day)
+            points.append({"date": day.isoformat(), "value": str(row["value"] if row else 0)})
+        return {"metric": metric, "days": days, "points": points, "has_data": bool(by_day)}
 
     @classmethod
     def get_dashboard_summary(cls) -> dict[str, Any]:

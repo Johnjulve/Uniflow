@@ -2,6 +2,7 @@
 API integration tests for purchasing endpoints: suppliers, purchase orders, receipts.
 """
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from rest_framework import status
@@ -124,6 +125,8 @@ def test_purchase_order_create_and_submit(api_client, staff_user, supplier, prod
     assert res.status_code == status.HTTP_201_CREATED
     po_id = res.data["id"]
     assert res.data["status"] == "DRAFT"
+    assert res.data["planned_location"] is None
+    assert res.data["planned_location_name"] is None
     assert len(res.data["items"]) == 1
     assert Decimal(res.data["total_cost"]) == Decimal("4.5000")
 
@@ -135,6 +138,62 @@ def test_purchase_order_create_and_submit(api_client, staff_user, supplier, prod
     # 3. Duplicate submit returns 400
     res = api_client.post(f"/api/v1/purchase-orders/{po_id}/submit/")
     assert res.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.django_db
+def test_planned_location_is_optional_validated_and_returned(api_client, staff_user, supplier, product, warehouse):
+    api_client.force_authenticate(user=staff_user)
+    payload = {
+        "supplier_id": str(supplier.id),
+        "planned_location_id": str(warehouse.id),
+        "items": [{"product_id": str(product.id), "ordered_quantity": "2", "unit_cost": "1"}],
+    }
+    res = api_client.post("/api/v1/purchase-orders/", payload, format="json")
+    assert res.status_code == status.HTTP_201_CREATED
+    assert str(res.data["planned_location"]) == str(warehouse.id)
+    assert res.data["planned_location_code"] == warehouse.code
+    assert res.data["planned_location_name"] == warehouse.name
+    assert PurchaseOrder.objects.get(id=res.data["id"]).planned_location == warehouse
+    assert not StockMovement.objects.exists()
+
+    res = api_client.get(f"/api/v1/purchase-orders/{res.data['id']}/")
+    assert str(res.data["planned_location"]) == str(warehouse.id)
+
+    warehouse.is_active = False
+    warehouse.save(update_fields=["is_active"])
+    res = api_client.post("/api/v1/purchase-orders/", payload, format="json")
+    assert res.status_code == status.HTTP_400_BAD_REQUEST
+    payload["planned_location_id"] = str(uuid4())
+    res = api_client.post("/api/v1/purchase-orders/", payload, format="json")
+    assert res.status_code == status.HTTP_400_BAD_REQUEST
+    payload["planned_location_id"] = None
+    res = api_client.post("/api/v1/purchase-orders/", payload, format="json")
+    assert res.status_code == status.HTTP_201_CREATED
+    assert res.data["planned_location"] is None
+
+
+@pytest.mark.django_db
+def test_receipt_can_use_a_different_warehouse_than_planned(api_client, staff_user, supplier, product, warehouse):
+    api_client.force_authenticate(user=staff_user)
+    actual_location = Location.objects.create(code="WEST-WH", name="West Warehouse")
+    po = PurchaseOrder.objects.create(
+        order_reference="PO-DIFFERENT-DESTINATION", supplier=supplier, created_by=staff_user,
+        planned_location=warehouse, status=PurchaseOrderStatus.SUBMITTED,
+    )
+    item = PurchaseOrderItem.objects.create(
+        purchase_order=po, product=product, ordered_quantity=Decimal("2"), unit_cost=Decimal("1"),
+    )
+    response = api_client.post("/api/v1/receipts/", {
+        "purchase_order_id": str(po.id), "location_id": str(actual_location.id),
+        "items": [{"po_item_id": str(item.id), "accepted_quantity": "1"}],
+    }, format="json")
+    assert response.status_code == status.HTTP_201_CREATED
+    assert str(response.data["location"]) == str(actual_location.id)
+    assert StockBalance.objects.get(product=product, location=actual_location).current_quantity == 1
+    assert not StockBalance.objects.filter(product=product, location=warehouse).exists()
+    po.refresh_from_db()
+    assert po.planned_location == warehouse
+    assert po.status == PurchaseOrderStatus.PARTIALLY_RECEIVED
 
 
 @pytest.mark.django_db
