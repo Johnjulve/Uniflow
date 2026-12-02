@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   CheckCircle2,
   Clock,
@@ -40,6 +40,108 @@ interface ProductOption {
   name: string
   purchase_cost: string
   unit_of_measure: string
+}
+
+function ProductPicker({ id, value, products, unavailableIds, onSelect, loading, error }: {
+  id: string
+  value: string
+  products: ProductOption[]
+  unavailableIds: Set<string>
+  onSelect: (id: string) => void
+  loading: boolean
+  error: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
+  const listRef = useRef<HTMLDivElement>(null)
+  const selected = products.find((product) => product.id === value)
+  const matches = products.filter((product) =>
+    !unavailableIds.has(product.id) &&
+    `${product.sku} ${product.name}`.toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const listId = `${id}-options`
+
+  useEffect(() => {
+    if (open) {
+      listRef.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [open, activeIndex, query])
+
+  const choose = (product: ProductOption) => {
+    onSelect(product.id)
+    setOpen(false)
+    setQuery('')
+  }
+
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={open && matches[activeIndex] ? `${listId}-${activeIndex}` : undefined}
+        autoComplete="off"
+        placeholder={loading ? 'Loading products...' : error ? 'Unable to load products' : 'Search SKU or product...'}
+        value={open ? query : selected ? `${selected.sku} - ${selected.name}` : ''}
+        onFocus={() => { setOpen(true); setQuery(''); setActiveIndex(0) }}
+        onClick={() => { if (!open) { setOpen(true); setQuery(''); setActiveIndex(0) } }}
+        onBlur={() => setOpen(false)}
+        onChange={(event) => {
+          const selectedLabel = selected ? `${selected.sku} - ${selected.name}` : ''
+          setQuery(!open && event.target.value.startsWith(selectedLabel) ? event.target.value.slice(selectedLabel.length) : event.target.value)
+          setOpen(true)
+          setActiveIndex(0)
+        }}
+        onKeyDown={(event) => {
+          if (!open && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault()
+            setQuery(event.key)
+            setActiveIndex(0)
+            setOpen(true)
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setOpen(true)
+            setActiveIndex((current) => open ? Math.min(current + 1, Math.max(0, matches.length - 1)) : 0)
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setActiveIndex((current) => Math.max(current - 1, 0))
+          } else if (event.key === 'Enter' && open) {
+            event.preventDefault()
+            if (matches[activeIndex]) choose(matches[activeIndex])
+          } else if (event.key === 'Escape') {
+            setOpen(false)
+          }
+        }}
+        className="h-8 text-xs"
+      />
+      {open && (
+        <div className="absolute z-20 mt-1 max-h-48 w-full min-w-56 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
+          <div id={listId} role="listbox" ref={listRef}>
+            {matches.map((product, index) => (
+              <button
+                key={product.id}
+                id={`${listId}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={product.id === value}
+                data-active={index === activeIndex}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => choose(product)}
+                className={`block w-full px-3 py-2 text-left text-xs ${index === activeIndex ? 'bg-blue-50 text-blue-700' : 'text-slate-800'}`}
+              >
+                {product.sku} - {product.name}
+              </button>
+            ))}
+          </div>
+          {matches.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">{loading ? 'Loading products...' : error ? 'Unable to load products.' : 'No available products found.'}</p>}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function PurchasingView() {
@@ -98,19 +200,26 @@ export function PurchasingView() {
     (plannedLocationIsActive ? selectedOrderForReceiving?.planned_location : '') ?? ''
 
   // Query: Active Products for PO item builder
-  const { data: products = [] } = useQuery<ProductOption[]>({
+  const { data: products = [], isLoading: loadingProducts, isError: productsError } = useQuery<ProductOption[]>({
     queryKey: ['catalog', 'products', { is_active: true }],
     queryFn: async () => {
       const token = localStorage.getItem('uniflow_auth_token')
-      const res = await fetch('/api/v1/catalog/products/?is_active=true', {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Token ${token}` } : {}),
-        },
-      })
-      if (!res.ok) throw new Error('Failed to load products')
-      const data = await res.json()
-      return data.results || []
+      const products: ProductOption[] = []
+      let next: string | null = '/api/v1/catalog/products/?is_active=true'
+      while (next) {
+        const res: Response = await fetch(next, {
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Token ${token}` } : {}),
+          },
+        })
+        if (!res.ok) throw new Error('Failed to load products')
+        const data: { results: ProductOption[]; next: string | null } = await res.json()
+        products.push(...data.results)
+        const nextUrl = data.next ? new URL(data.next, window.location.origin) : null
+        next = nextUrl ? `${nextUrl.pathname}${nextUrl.search}` : null
+      }
+      return products
     },
   })
 
@@ -177,6 +286,7 @@ export function PurchasingView() {
   }
 
   const handleProductSelect = (index: number, productId: string) => {
+    if (lineItems.some((item, i) => i !== index && item.product_id === productId)) return
     const prod = products.find((p) => p.id === productId)
     const updated = [...lineItems]
     updated[index].product_id = productId
@@ -210,11 +320,17 @@ export function PurchasingView() {
     }
 
     const validItems: PurchaseOrderCreateItem[] = []
+    const selectedProducts = new Set<string>()
     for (const it of lineItems) {
       if (!it.product_id) {
         setCreateError('All line items must have a product selected.')
         return
       }
+      if (selectedProducts.has(it.product_id)) {
+        setCreateError('Each product can only appear once in a purchase order.')
+        return
+      }
+      selectedProducts.add(it.product_id)
       const q = parseFloat(it.ordered_quantity)
       if (isNaN(q) || q <= 0) {
         setCreateError('Ordered quantity must be greater than zero.')
@@ -603,20 +719,15 @@ export function PurchasingView() {
                       >
                         <div className="flex-1 min-w-0 w-full lg:w-auto">
                           <label htmlFor={`po-product-${index}`} className="block mb-1 font-medium text-slate-700">Product</label>
-                          <select
+                          <ProductPicker
                             id={`po-product-${index}`}
                             value={item.product_id}
-                            onChange={(e) => handleProductSelect(index, e.target.value)}
-                            className="w-full h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-800"
-                            required
-                          >
-                            <option value="">Select product SKU...</option>
-                            {products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.sku} - {p.name}
-                              </option>
-                            ))}
-                          </select>
+                            products={products}
+                            unavailableIds={new Set(lineItems.filter((_, i) => i !== index).map((line) => line.product_id))}
+                            onSelect={(productId) => handleProductSelect(index, productId)}
+                            loading={loadingProducts}
+                            error={productsError}
+                          />
                         </div>
                         <div>
                           <label htmlFor={`po-quantity-${index}`} className="block mb-1 font-medium text-slate-700">Quantity</label>

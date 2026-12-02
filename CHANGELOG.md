@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional planned purchase-order warehouse, used as an editable default when receiving deliveries.
 
 ### Changed
+- Made purchase-order product selection searchable and prevented duplicate products across line items.
 - Removed hover border and shadow highlights from the dashboard financial overview cards.
 - Clarified purchase order line item labels, restricted new order quantities to whole numbers, and removed unnecessary trailing zeros from selected product prices.
 
