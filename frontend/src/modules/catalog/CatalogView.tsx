@@ -18,6 +18,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/componen
 import { Input } from '@/components/ui/input'
 import { formatCurrency } from '@/lib/utils'
 import { useAuth } from '@/modules/auth/useAuth'
+import { fetchDashboardSummary } from '@/modules/reports/api'
 import {
   archiveProduct,
   createCategory,
@@ -25,6 +26,7 @@ import {
   deleteCategory,
   fetchCategories,
   fetchProducts,
+  renameCategory,
   unarchiveProduct,
   updateProduct,
 } from './api'
@@ -36,6 +38,7 @@ interface CategoryManagerModalProps {
   onClose: () => void
   onCreateCategory: (payload: { name: string; description?: string }) => Promise<Category>
   onDeleteCategory: (id: string) => Promise<void>
+  onRenameCategory: (id: string, name: string) => Promise<Category>
 }
 
 function CategoryManagerModal({
@@ -43,11 +46,14 @@ function CategoryManagerModal({
   onClose,
   onCreateCategory,
   onDeleteCategory,
+  onRenameCategory,
 }: CategoryManagerModalProps) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isBusy, setIsBusy] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
 
   const runAction = async (fn: () => Promise<void>, fallback: string) => {
     setIsBusy(true)
@@ -72,11 +78,14 @@ function CategoryManagerModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-      <Card className="w-full max-w-md bg-white shadow-xl">
-        <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 pb-3">
-          <CardTitle className="text-lg">Manage Categories</CardTitle>
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4">
+      <Card role="dialog" aria-modal="true" aria-labelledby="category-title" className="w-full max-w-xl bg-white shadow-xl">
+        <CardHeader className="flex flex-row items-start justify-between border-b border-slate-100 pb-4">
+          <div>
+            <CardTitle id="category-title" className="text-lg">Manage Categories</CardTitle>
+            <p className="mt-1 text-xs text-slate-500">Group products so they are easy to find, filter and report on.</p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close categories" className="h-8 w-8 p-0">
             <X className="h-4 w-4" />
           </Button>
         </CardHeader>
@@ -89,20 +98,22 @@ function CategoryManagerModal({
             </div>
           )}
 
-          <form onSubmit={handleAdd} className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <label className="block text-xs font-semibold text-slate-700">Add New Category</label>
+          <form onSubmit={handleAdd} className="space-y-2">
+            <label htmlFor="new-category" className="block text-xs font-semibold text-slate-700">New category</label>
             <div className="flex gap-2">
               <Input
-                placeholder="Category name (e.g. Fasteners)..."
+                id="new-category"
+                placeholder="e.g. Power Tools, Fasteners, Safety Gear"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
               />
               <Button type="submit" disabled={isBusy || !name.trim()}>
-                Add
+                <Plus className="h-4 w-4" /> Add
               </Button>
             </div>
             <Input
+              aria-label="Optional category description"
               placeholder="Optional description..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -110,24 +121,32 @@ function CategoryManagerModal({
             />
           </form>
 
-          <div className="max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+          <div className="flex justify-between text-xs text-slate-500"><span className="font-semibold uppercase tracking-wide text-slate-700">All categories</span><span>{categories.length} {categories.length === 1 ? 'category' : 'categories'}</span></div>
+          <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200">
+            <div className="grid grid-cols-[minmax(0,1fr)_5rem_8rem] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500"><span>Name</span><span className="text-right">Products</span><span className="text-right">Actions</span></div>
             {categories.length === 0 ? (
               <p className="p-6 text-center text-xs text-slate-500">
                 No categories created yet. Add one above to classify products.
               </p>
             ) : (
               categories.map((c) => (
-                <div key={c.id} className="flex items-center justify-between px-3 py-2.5 text-sm">
-                  <div>
-                    <div className="font-medium text-slate-900">{c.name}</div>
+                <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_5rem_8rem] items-center gap-2 border-b border-slate-100 px-3 py-2.5 text-sm last:border-b-0">
+                  <div className="min-w-0">
+                    {editingId === c.id ? (
+                      <Input aria-label={`Rename ${c.name}`} value={editingName} maxLength={128} onChange={(e) => setEditingName(e.target.value)} />
+                    ) : <Badge variant="secondary">{c.name}</Badge>}
                     {c.description && <div className="text-xs text-slate-400">{c.description}</div>}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-xs">
-                      {c.products_count} {c.products_count === 1 ? 'item' : 'items'}
-                    </Badge>
+                  <span className="text-right text-slate-600">{c.products_count}</span>
+                  <div className="flex items-center justify-end gap-1">
+                    {editingId === c.id ? (
+                      <><Button type="button" variant="ghost" size="sm" disabled={isBusy || !editingName.trim()} onClick={() => void runAction(async () => { await onRenameCategory(c.id, editingName.trim()); setEditingId(null) }, 'Failed to rename category')}>Save</Button><Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={() => setEditingId(null)}>Cancel</Button></>
+                    ) : (
+                      <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={() => { setEditingId(c.id); setEditingName(c.name) }}><Pencil className="h-3.5 w-3.5" /> Rename</Button>
+                    )}
                     <Button
                       type="button"
+                      aria-label={`Delete ${c.name}`}
                       variant="ghost"
                       size="sm"
                       disabled={isBusy || c.products_count > 0}
@@ -148,6 +167,7 @@ function CategoryManagerModal({
               ))
             )}
           </div>
+          <p className="text-xs text-slate-500">A category can only be deleted when it has no products, including archived products. Move its products to another category first.</p>
         </CardContent>
 
         <CardFooter className="flex justify-end border-t border-slate-100 pt-3">
@@ -234,6 +254,7 @@ function CatalogTable({
             <th className="px-6 py-3.5 font-semibold">Category</th>
             <th className="px-6 py-3.5 text-right font-semibold">Cost Price</th>
             <th className="px-6 py-3.5 text-right font-semibold">Selling Price</th>
+            <th className="px-6 py-3.5 text-right font-semibold">Margin</th>
             <th className="px-6 py-3.5 text-right font-semibold">On-Hand Stock</th>
             <th className="px-6 py-3.5 text-center font-semibold">Status</th>
             {canManage && <th className="px-6 py-3.5 text-right font-semibold">Actions</th>}
@@ -255,6 +276,11 @@ function CatalogTable({
               </td>
               <td className="px-6 py-4 text-right font-mono font-semibold text-slate-900">
                 {formatCurrency(p.selling_price)}
+              </td>
+              <td className="px-6 py-4 text-right tabular-nums">
+                {Number(p.selling_price) > 0
+                  ? `${(((Number(p.selling_price) - Number(p.purchase_cost)) / Number(p.selling_price)) * 100).toFixed(1)}%`
+                  : '—'}
               </td>
               <td className="px-6 py-4 text-right font-mono">
                 {p.total_on_hand && parseFloat(p.total_on_hand) > 0 ? (
@@ -342,11 +368,18 @@ export function CatalogView() {
     setActionError(null)
     void queryClient.invalidateQueries({ queryKey: ['catalog', 'products'] })
     void queryClient.invalidateQueries({ queryKey: ['catalog', 'categories'] })
+    void queryClient.invalidateQueries({ queryKey: ['reports', 'summary'] })
   }
 
-  const { data: categories = [] } = useQuery({
+  const categoriesQuery = useQuery({
     queryKey: ['catalog', 'categories'],
     queryFn: fetchCategories,
+  })
+  const categories = categoriesQuery.data ?? []
+
+  const summaryQuery = useQuery({
+    queryKey: ['reports', 'summary'],
+    queryFn: fetchDashboardSummary,
   })
 
   const productsQuery = useQuery({
@@ -371,6 +404,11 @@ export function CatalogView() {
       if (selectedCategory === deletedId) setSelectedCategory('')
       invalidateCatalog()
     },
+  })
+
+  const renameCategoryMutation = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => renameCategory(id, name),
+    onSuccess: invalidateCatalog,
   })
 
   const createMutation = useMutation({
@@ -446,6 +484,23 @@ export function CatalogView() {
           <span>{actionError}</span>
         </div>
       )}
+
+      <section aria-label="Inventory summary" className="space-y-2">
+        <p className="text-xs text-slate-500">Inventory-wide totals; stock values include archived products and are unaffected by filters.</p>
+        {summaryQuery.isError && <div role="alert" className="flex items-center justify-between gap-3 text-sm text-rose-700"><span>Unable to load inventory summary.</span><Button variant="outline" size="sm" onClick={() => void summaryQuery.refetch()}>Retry</Button></div>}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: 'Active products', value: summaryQuery.data?.total_active_products },
+            { label: 'Units on hand', value: summaryQuery.data?.total_inventory_quantity },
+            { label: 'Stock value at cost', value: summaryQuery.data && formatCurrency(summaryQuery.data.total_inventory_valuation) },
+            { label: 'Stock value at retail', value: summaryQuery.data && formatCurrency(summaryQuery.data.potential_revenue) },
+          ].map(({ label, value }) => (
+            <Card key={label}><CardContent className="p-4"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{summaryQuery.isLoading ? 'Loading…' : summaryQuery.isError || value == null ? '—' : value}</p></CardContent></Card>
+          ))}
+        </div>
+      </section>
+
+      {categoriesQuery.isError && <div role="alert" className="flex items-center justify-between gap-3 text-sm text-rose-700"><span>Unable to load categories.</span><Button variant="outline" size="sm" onClick={() => void categoriesQuery.refetch()}>Retry</Button></div>}
 
       <Card>
         <CardContent className="p-4">
@@ -558,6 +613,7 @@ export function CatalogView() {
           onClose={() => setIsCategoryModalOpen(false)}
           onCreateCategory={(payload) => createCategoryMutation.mutateAsync(payload)}
           onDeleteCategory={(id) => deleteCategoryMutation.mutateAsync(id)}
+          onRenameCategory={(id, name) => renameCategoryMutation.mutateAsync({ id, name })}
         />
       )}
 

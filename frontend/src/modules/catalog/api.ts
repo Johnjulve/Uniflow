@@ -58,6 +58,16 @@ export async function deleteCategory(id: string): Promise<void> {
   }
 }
 
+export async function renameCategory(id: string, name: string): Promise<Category> {
+  const res = await fetch(`/api/v1/catalog/categories/${id}/`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ name }),
+  })
+  if (!res.ok) throw new Error(await parseCatalogError(res, 'Failed to rename category'))
+  return res.json()
+}
+
 export async function fetchProducts(params: {
   search?: string
   category?: string
