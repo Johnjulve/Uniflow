@@ -8,13 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Quantity-based single-product sales and manual stock additions in Inventory, with retry IDs. The redesigned interface is awaiting interaction verification and requires HTTPS or localhost for these operations.
 - Dashboard daily trends for realized revenue and stock movement entries, with 30- and 90-day periods.
 - Optional planned purchase-order warehouse, used as an editable default when receiving deliveries.
 
 ### Changed
+- Updated the product catalog with inventory summary cards, product margins, and a refreshed category manager with renaming.
 - Made purchase-order product selection searchable and prevented duplicate products across line items.
 - Removed hover border and shadow highlights from the dashboard financial overview cards.
 - Clarified purchase order line item labels, restricted new order quantities to whole numbers, and removed unnecessary trailing zeros from selected product prices.
+
+### Fixed
+- Stock adjustments now load the selected product and warehouse balance independently of inventory table filters and clear stale entry fields when the selection changes.
 
 ## [0.2.0] - 2026-11-01
 
