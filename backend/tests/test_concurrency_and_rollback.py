@@ -220,7 +220,7 @@ def test_sequential_deductions_enforce_negative_stock_boundary(actor, location, 
 
 
 @pytest.mark.django_db(transaction=True)
-def test_concurrent_deductions_prevent_negative_stock(actor, location, product):
+def test_concurrent_deductions_prevent_negative_stock(actor, location, product, settings):
     """
     Test race condition under true database row-level locking (PostgreSQL).
     Stock is 10 units. Two concurrent threads attempt to deduct 8 units each.
@@ -231,6 +231,8 @@ def test_concurrent_deductions_prevent_negative_stock(actor, location, product):
             "Row-level locking via select_for_update() requires PostgreSQL. "
             "SQLite does not support select_for_update() and deadlocks with table-level locks."
         )
+
+    settings.ALLOW_NEGATIVE_STOCK = False
 
     # Seed 10 units
     StockMovementService.record_movement(
@@ -265,7 +267,7 @@ def test_concurrent_deductions_prevent_negative_stock(actor, location, product):
 
     # Launch 2 threads concurrently requesting 8 units each
     with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [executor.submit(attempt_deduction, Decimal("8.00")) for _ in range(2)]
+        futures = [executor.submit(attempt_deduction, Decimal("-8.00")) for _ in range(2)]
         for f in as_completed(futures):
             f.result()
 
