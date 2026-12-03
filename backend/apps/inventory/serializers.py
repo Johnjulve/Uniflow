@@ -136,12 +136,17 @@ class StockAdjustmentRequestSerializer(serializers.Serializer):
     """
 
     product = serializers.PrimaryKeyRelatedField(
-        queryset=Product.objects.filter(archived_at__isnull=True)
+        queryset=Product.objects.all()
     )
-    location = serializers.PrimaryKeyRelatedField(queryset=Location.objects.filter(is_active=True))
+    location = serializers.PrimaryKeyRelatedField(queryset=Location.objects.all())
     counted_quantity = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=Decimal("0.00")
+        max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False
     )
+    operation = serializers.ChoiceField(choices=["SALE", "STOCK_IN"], required=False)
+    quantity = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False
+    )
+    client_operation_id = serializers.UUIDField(required=False)
     reason_category = serializers.ChoiceField(
         choices=AdjustmentReasonCategory.choices,
         default=AdjustmentReasonCategory.AUDIT,
@@ -156,6 +161,23 @@ class StockAdjustmentRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
+        is_quantity = "operation" in attrs or "quantity" in attrs or "client_operation_id" in attrs
+        if is_quantity:
+            if "counted_quantity" in attrs or not all(
+                field in attrs for field in ("operation", "quantity", "client_operation_id")
+            ):
+                raise serializers.ValidationError(
+                    "Provide operation, quantity and client_operation_id together, without counted_quantity."
+                )
+            if attrs["client_operation_id"].version != 4:
+                raise serializers.ValidationError({"client_operation_id": "A UUIDv4 is required."})
+            if "reason_category" in self.initial_data:
+                raise serializers.ValidationError({"reason_category": "Not used for quantity operations."})
+            return attrs
+        if "counted_quantity" not in attrs:
+            raise serializers.ValidationError({"counted_quantity": "This field is required."})
+        if attrs["product"].is_archived or not attrs["location"].is_active:
+            raise serializers.ValidationError("Product must be unarchived and location active.")
         category = attrs.get("reason_category", AdjustmentReasonCategory.AUDIT)
         reason = (attrs.get("reason") or "").strip()
         if category == AdjustmentReasonCategory.OTHER and not reason:

@@ -35,6 +35,22 @@ class StockMovementService:
     """
 
     @classmethod
+    def record_quantity_operation(cls, *, product, location, operation, quantity, actor, reason=""):
+        """Record a sale or manual stock addition against the locked current balance."""
+        qty = Decimal(str(quantity))
+        if qty <= 0 or operation not in ("SALE", "STOCK_IN"):
+            raise InvalidMovementError("A positive quantity and valid operation are required.")
+        is_sale = operation == "SALE"
+        note = reason.strip() or ("Customer sale" if is_sale else "Manual stock addition")
+        return cls.record_movement(
+            product=product, location=location, actor=actor,
+            movement_type=MovementType.ISSUE if is_sale else MovementType.POSITIVE_ADJUSTMENT,
+            quantity=-qty if is_sale else qty,
+            unit_sale_price=product.selling_price if is_sale else None,
+            reason=f"[{'SOLD' if is_sale else 'STOCK_IN'}] {note}"[:255],
+        )
+
+    @classmethod
     def record_movement(
         cls,
         *,
@@ -88,6 +104,8 @@ class StockMovementService:
             new_quantity = balance.current_quantity + delta
             allow_negative = getattr(settings, "ALLOW_NEGATIVE_STOCK", False)
 
+            if abs(new_quantity) > Decimal("9999999999.99"):
+                raise InvalidMovementError("Resulting stock balance exceeds the supported quantity limit.")
             if new_quantity < Decimal("0.00") and not allow_negative:
                 raise InsufficientStockError(
                     f"Insufficient stock for SKU {product.sku} at {location.code}. "

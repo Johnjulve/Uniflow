@@ -55,13 +55,24 @@ export type AdjustmentCategory =
   | 'OPENING'
   | 'OTHER'
 
-export interface StockAdjustmentPayload {
+export interface StockCountPayload {
   product: string
   location: string
   counted_quantity: string
   reason?: string
   reason_category?: AdjustmentCategory
 }
+
+export interface StockQuantityPayload {
+  product: string
+  location: string
+  operation: 'SALE' | 'STOCK_IN'
+  quantity: string
+  client_operation_id: string
+  reason?: string
+}
+
+export type StockAdjustmentPayload = StockCountPayload | StockQuantityPayload
 
 export interface StockTransferPayload {
   product: string

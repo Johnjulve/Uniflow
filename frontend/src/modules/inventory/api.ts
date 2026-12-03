@@ -80,11 +80,13 @@ export async function updateLocation(
 export async function fetchStockBalances(params: {
   search?: string
   location?: string
+  product?: string
   lowStock?: boolean
 }): Promise<{ count: number; results: StockBalance[] }> {
   const query = new URLSearchParams()
   if (params.search) query.set('search', params.search)
   if (params.location) query.set('location', params.location)
+  if (params.product) query.set('product', params.product)
   if (params.lowStock) query.set('low_stock', 'true')
 
   const res = await fetch(`/api/v1/inventory/balances/?${query.toString()}`, {
@@ -109,6 +111,14 @@ export async function fetchStockMovements(params: {
   return res.json()
 }
 
+export class StockAdjustmentError extends Error {
+  readonly outcomeUnknown: boolean
+  constructor(message: string, outcomeUnknown: boolean) {
+    super(message)
+    this.outcomeUnknown = outcomeUnknown
+  }
+}
+
 export async function recordStockAdjustment(payload: StockAdjustmentPayload): Promise<{
   movement: StockMovement
   balance: StockBalance
@@ -122,7 +132,7 @@ export async function recordStockAdjustment(payload: StockAdjustmentPayload): Pr
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}))
     const msg = errorData.detail || errorData.error?.message || 'Failed to record stock adjustment'
-    throw new Error(msg)
+    throw new StockAdjustmentError(msg, res.status >= 500 || res.status === 408 || res.status === 429)
   }
   return res.json()
 }

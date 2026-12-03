@@ -6,8 +6,10 @@ REST API ViewSets and Views for the inventory domain:
 - StockAdjustmentView: Cycle count discrepancy adjustment endpoint.
 - StockTransferView: Inter-warehouse stock transfer endpoint.
 """
+import json
 from decimal import Decimal
 
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -18,10 +20,12 @@ from drf_spectacular.utils import (
 from rest_framework import status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import CanManageStock, IsManagerOrReadOnly
+from apps.common.models import SyncMetadata, SyncOperationStatus
 from apps.inventory.exceptions import InventoryError
 from apps.inventory.models import Location, StockBalance, StockMovement
 from apps.inventory.serializers import (
@@ -132,6 +136,9 @@ class StockAdjustmentView(APIView):
         serializer = StockAdjustmentRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        if "operation" in serializer.validated_data:
+            return self._post_quantity(request, serializer.validated_data)
+
         product = serializer.validated_data["product"]
         location = serializer.validated_data["location"]
         counted_quantity = serializer.validated_data["counted_quantity"]
@@ -159,6 +166,49 @@ class StockAdjustmentView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+    def _post_quantity(self, request, data):
+        operation_type = "INVENTORY_QUANTITY_V1"
+        fingerprint = {
+            "product": str(data["product"].pk),
+            "location": str(data["location"].pk),
+            "operation": data["operation"],
+            "quantity": str(data["quantity"]),
+            "reason": data.get("reason", ""),
+        }
+        try:
+            with transaction.atomic():
+                try:
+                    with transaction.atomic():
+                        entry = SyncMetadata.objects.create(
+                            client_operation_id=data["client_operation_id"], actor=request.user,
+                            operation_type=operation_type, status=SyncOperationStatus.COMMITTED,
+                        )
+                except IntegrityError:
+                    entry = SyncMetadata.objects.get(client_operation_id=data["client_operation_id"])
+                    if (entry.actor_id != request.user.pk or entry.operation_type != operation_type
+                            or entry.response_payload.get("request") != fingerprint
+                            or entry.status != SyncOperationStatus.COMMITTED):
+                        return Response({"detail": "Client operation ID is already in use."},
+                                        status=status.HTTP_409_CONFLICT)
+                    return Response(entry.response_payload["result"], status=status.HTTP_201_CREATED)
+
+                if data["product"].is_archived or not data["location"].is_active:
+                    raise ValidationError("Product must be unarchived and location active.")
+                movement = StockMovementService.record_quantity_operation(
+                    product=data["product"], location=data["location"], operation=data["operation"],
+                    quantity=data["quantity"], actor=request.user, reason=data.get("reason", ""),
+                )
+                balance = StockBalance.objects.get(product=data["product"], location=data["location"])
+                result = json.loads(JSONRenderer().render({
+                    "movement": StockMovementSerializer(movement).data,
+                    "balance": StockBalanceSerializer(balance).data,
+                }))
+                entry.response_payload = {"request": fingerprint, "result": result}
+                entry.save(update_fields=["response_payload", "updated_at"])
+                return Response(result, status=status.HTTP_201_CREATED)
+        except InventoryError as err:
+            raise ValidationError({"detail": str(err)}) from err
 
 
 class StockTransferView(APIView):

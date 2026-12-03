@@ -46,12 +46,24 @@ export function InventoryView() {
   })
 
   // Fetch active products from catalog for opening balances
-  const { data: catalogData } = useQuery({
-    queryKey: ['catalog', 'products', { includeArchived: false }],
-    queryFn: () => fetchProducts({ includeArchived: false }),
+  const { data: catalogData, isError: isCatalogError, isLoading: isCatalogLoading } = useQuery({
+    queryKey: ['catalog', 'products', 'inventory-all'],
+    queryFn: async () => {
+      const first = await fetchProducts({ includeArchived: false })
+      const products = [...first.results]
+      let next = first.next
+      let page = 1
+      while (next) {
+        page += 1
+        const result = await fetchProducts({ includeArchived: false, page })
+        products.push(...result.results)
+        next = result.next
+      }
+      return products
+    },
   })
 
-  const availableProducts = (catalogData?.results || []).map((p) => ({
+  const availableProducts = (catalogData || []).map((p) => ({
     id: p.id,
     sku: p.sku,
     name: p.name,
@@ -108,6 +120,8 @@ export function InventoryView() {
 
   return (
     <div className="space-y-6">
+      {isCatalogError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">Could not load products for stock operations. Refresh the page to retry.</div>}
+      {isCatalogLoading && <div role="status" className="text-sm text-slate-500">Loading products for stock operations...</div>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -444,7 +458,6 @@ export function InventoryView() {
           selectedBalance={selectedBalance}
           locations={locations}
           availableProducts={availableProducts}
-          existingBalances={balances}
         />
       )}
 

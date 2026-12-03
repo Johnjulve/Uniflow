@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from apps.catalog.models import Product
 from apps.common.models import SyncMetadata, SyncOperationStatus
@@ -53,6 +53,17 @@ class SyncService:
         # 1. Idempotency check: if already processed, return cached outcome
         existing = SyncMetadata.objects.filter(client_operation_id=op_id).first()
         if existing:
+            # Direct inventory quantity operations occupy the same UUID namespace,
+            # but are not offline sync results and must never be replayed here.
+            if existing.operation_type == "INVENTORY_QUANTITY_V1":
+                return {
+                    "client_operation_id": str(op_id),
+                    "operation_type": op_type,
+                    "status": "REJECTED",
+                    "result": None,
+                    "error": "Client operation ID is already in use.",
+                    "idempotent_replay": False,
+                }
             return {
                 "client_operation_id": str(op_id),
                 "operation_type": existing.operation_type,
@@ -83,16 +94,42 @@ class SyncService:
                     "error": None,
                     "idempotent_replay": False,
                 }
+        except IntegrityError:
+            existing = SyncMetadata.objects.filter(client_operation_id=op_id).first()
+            if existing and existing.operation_type == "INVENTORY_QUANTITY_V1":
+                return {
+                    "client_operation_id": str(op_id),
+                    "operation_type": op_type,
+                    "status": "REJECTED",
+                    "result": None,
+                    "error": "Client operation ID is already in use.",
+                    "idempotent_replay": False,
+                }
+            raise
         except (InventoryError, PurchasingError, ValidationError, ValueError, KeyError) as err:
             err_msg = str(err)
             # Record explicit rejection so future duplicate retries return identical failure
-            SyncMetadata.objects.create(
-                client_operation_id=op_id,
-                actor=actor,
-                operation_type=op_type,
-                status=SyncOperationStatus.REJECTED,
-                error_message=err_msg,
-            )
+            try:
+                with transaction.atomic():
+                    SyncMetadata.objects.create(
+                        client_operation_id=op_id,
+                        actor=actor,
+                        operation_type=op_type,
+                        status=SyncOperationStatus.REJECTED,
+                        error_message=err_msg,
+                    )
+            except IntegrityError:
+                existing = SyncMetadata.objects.filter(client_operation_id=op_id).first()
+                if not existing or existing.operation_type != "INVENTORY_QUANTITY_V1":
+                    raise
+                return {
+                    "client_operation_id": str(op_id),
+                    "operation_type": op_type,
+                    "status": "REJECTED",
+                    "result": None,
+                    "error": "Client operation ID is already in use.",
+                    "idempotent_replay": False,
+                }
             return {
                 "client_operation_id": str(op_id),
                 "operation_type": op_type,

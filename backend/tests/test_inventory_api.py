@@ -5,9 +5,14 @@ Automated tests for inventory domain REST API endpoints:
 - Movements (read-only audit ledger)
 - Adjustments (cycle count physical adjustment)
 """
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from threading import Barrier
+from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
+from django.db import connection, connections
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -15,7 +20,8 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserRole
 from apps.catalog.models import Category, Product
-from apps.inventory.models import Location, MovementType
+from apps.common.models import SyncMetadata, SyncOperationStatus
+from apps.inventory.models import Location, MovementType, StockBalance, StockMovement
 from apps.inventory.services import StockMovementService
 
 
@@ -67,6 +73,150 @@ def product(db):
         selling_price=Decimal("26.5000"),
         reorder_threshold=Decimal("10.00"),
     )
+
+
+@pytest.mark.django_db
+def test_quantity_operations_apply_delta_and_replay_safely(api_client, manager_user, staff_user, location, product):
+    api_client.force_authenticate(manager_user)
+    url = "/api/v1/inventory/adjustments/"
+    add = {"product": str(product.pk), "location": str(location.pk), "operation": "STOCK_IN",
+           "quantity": "11.00", "client_operation_id": str(uuid4())}
+    first = api_client.post(url, add, format="json")
+    assert first.status_code == 201
+    assert first.data["balance"]["current_quantity"] == "11.00"
+    assert first.data["movement"]["movement_type"] == "POSITIVE_ADJUSTMENT"
+    replay = api_client.post(url, add, format="json")
+    assert replay.status_code == 201
+    assert replay.data == first.data
+    assert StockMovement.objects.count() == 1
+    sync = {"operations": [{"client_operation_id": add["client_operation_id"],
+                            "operation_type": "STOCK_ADJUSTMENT",
+                            "payload": {"product": str(product.pk), "location": str(location.pk),
+                                        "counted_quantity": "99.00"}}]}
+    denied = api_client.post("/api/v1/sync/push/", sync, format="json").data["results"][0]
+    assert denied["status"] == "REJECTED"
+    assert denied["result"] is None
+    assert not denied["idempotent_replay"]
+    conflict = api_client.post(url, {**add, "quantity": "12.00"}, format="json")
+    assert conflict.status_code == 409
+    staff_user.role = UserRole.MANAGER
+    staff_user.save(update_fields=["role"])
+    api_client.force_authenticate(staff_user)
+    assert api_client.post(url, add, format="json").status_code == 409
+    denied_other = api_client.post("/api/v1/sync/push/", sync, format="json").data["results"][0]
+    assert denied_other["status"] == "REJECTED"
+    assert denied_other["result"] is None
+    api_client.force_authenticate(manager_user)
+    sale = {**add, "operation": "SALE", "quantity": "3.00", "client_operation_id": str(uuid4())}
+    sold = api_client.post(url, sale, format="json")
+    assert sold.status_code == 201
+    assert sold.data["balance"]["current_quantity"] == "8.00"
+    assert sold.data["movement"]["movement_type"] == "ISSUE"
+    assert Decimal(sold.data["movement"]["unit_sale_price"]) == product.selling_price
+    assert StockMovement.objects.count() == 2
+    product.archive()
+    assert api_client.post(url, sale, format="json").data == sold.data
+    assert api_client.post(url, {**sale, "client_operation_id": str(uuid4())}, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+def test_quantity_operations_validate_and_roll_back(api_client, manager_user, viewer_user, location, product):
+    api_client.force_authenticate(manager_user)
+    url = "/api/v1/inventory/adjustments/"
+    key = str(uuid4())
+    sale = {"product": str(product.pk), "location": str(location.pk), "operation": "SALE",
+            "quantity": "3.00", "client_operation_id": key}
+    assert api_client.post(url, sale, format="json").status_code == 400
+    assert not SyncMetadata.objects.filter(client_operation_id=key).exists()
+    assert not StockMovement.objects.exists()
+    assert api_client.post(url, {**sale, "quantity": "0"}, format="json").status_code == 400
+    assert api_client.post(url, {**sale, "counted_quantity": "1"}, format="json").status_code == 400
+    assert api_client.post(url, {k: v for k, v in sale.items() if k != "client_operation_id"}, format="json").status_code == 400
+    SyncMetadata.objects.create(client_operation_id=key, actor=manager_user, operation_type="STOCK_ADJUSTMENT", status=SyncOperationStatus.COMMITTED)
+    assert api_client.post(url, sale, format="json").status_code == 409
+    api_client.force_authenticate(viewer_user)
+    assert api_client.post(url, sale, format="json").status_code == 403
+
+
+@pytest.mark.django_db
+def test_quantity_addition_rejects_balance_overflow(api_client, manager_user, location, product):
+    api_client.force_authenticate(manager_user)
+    StockBalance.objects.create(product=product, location=location, current_quantity=Decimal("9999999999.99"))
+    key = str(uuid4())
+    response = api_client.post("/api/v1/inventory/adjustments/", {
+        "product": str(product.pk), "location": str(location.pk), "operation": "STOCK_IN",
+        "quantity": "0.01", "client_operation_id": key,
+    }, format="json")
+    assert response.status_code == 400
+    assert not StockMovement.objects.exists()
+    assert not SyncMetadata.objects.filter(client_operation_id=key).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("counted", ["3.00", "4.00"])
+def test_sync_collision_after_initial_lookup_rolls_back(
+    api_client, manager_user, location, product, counted
+):
+    api_client.force_authenticate(manager_user)
+    operation_id = str(uuid4())
+    added = api_client.post("/api/v1/inventory/adjustments/", {
+        "product": str(product.pk), "location": str(location.pk), "operation": "STOCK_IN",
+        "quantity": "3.00", "client_operation_id": operation_id,
+    }, format="json")
+    assert added.status_code == 201
+    existing = SyncMetadata.objects.filter(client_operation_id=operation_id)
+    missing = SyncMetadata.objects.none()
+    sync = {"operations": [{"client_operation_id": operation_id,
+                            "operation_type": "STOCK_ADJUSTMENT",
+                            "payload": {"product": str(product.pk), "location": str(location.pk),
+                                        "counted_quantity": counted}}]}
+    # Simulate the winner committing immediately after sync's initial lookup.
+    with patch.object(SyncMetadata.objects, "filter", side_effect=[missing, existing]):
+        response = api_client.post("/api/v1/sync/push/", sync, format="json")
+    result = response.data["results"][0]
+    assert result["status"] == "REJECTED"
+    assert result["result"] is None
+    assert result["error"] == "Client operation ID is already in use."
+    assert StockMovement.objects.count() == 1
+    assert StockBalance.objects.get(product=product, location=location).current_quantity == Decimal("3.00")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_quantity_operations_on_postgresql(manager_user, location, product):
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL is required to test row locks")
+    StockBalance.objects.create(product=product, location=location, current_quantity=Decimal("5.00"))
+
+    def race(payloads):
+        barrier = Barrier(2)
+
+        def post(payload):
+            try:
+                client = APIClient()
+                client.force_authenticate(manager_user)
+                barrier.wait(timeout=10)
+                result = client.post("/api/v1/inventory/adjustments/", payload, format="json")
+                return result.status_code, result.data
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(post, payloads))
+
+    sale = {"product": str(product.pk), "location": str(location.pk), "operation": "SALE",
+            "quantity": "3.00", "client_operation_id": str(uuid4())}
+    same = race([sale, sale])
+    assert [item[0] for item in same] == [201, 201]
+    assert same[0][1] == same[1][1]
+    assert StockMovement.objects.count() == 1
+    assert StockBalance.objects.get(product=product, location=location).current_quantity == Decimal("2.00")
+
+    more = {**sale, "quantity": "2.00"}
+    outcomes = race([{**more, "client_operation_id": str(uuid4())},
+                     {**more, "client_operation_id": str(uuid4())}])
+    assert sorted(item[0] for item in outcomes) == [201, 400]
+    assert StockBalance.objects.get(product=product, location=location).current_quantity == Decimal("0.00")
+    assert StockMovement.objects.count() == 2
 
 
 @pytest.mark.django_db
